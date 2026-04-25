@@ -1,0 +1,407 @@
+import { useEffect, useMemo, useState } from "react";
+import { TokenBanner } from "../components/TokenBanner";
+import { apiJson } from "../lib/api";
+import {
+  consumeInteractionScheduleDraftPending,
+  consumeMessageScheduleDraftPending,
+  readInteractionScheduleDraft,
+  readMessageScheduleDraft,
+} from "../lib/interactionScheduleDraft";
+
+type ScheduleType = "interaction" | "message";
+
+type ScheduleItem = {
+  id: string;
+  name: string;
+  type: ScheduleType;
+  intervalMs: number;
+  enabled: boolean;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string;
+  nextRunAt?: string;
+  lastStatus?: number;
+  lastError?: string;
+};
+
+export function SchedulerPage() {
+  const [items, setItems] = useState<ScheduleItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [name, setName] = useState("");
+  const [type, setType] = useState<ScheduleType>("interaction");
+  const [intervalValue, setIntervalValue] = useState("5");
+  const [intervalUnit, setIntervalUnit] = useState<"minutes" | "hours">("minutes");
+  const [messageChannelId, setMessageChannelId] = useState("");
+  const [messageContent, setMessageContent] = useState("");
+  const [interactionJson, setInteractionJson] = useState(
+    JSON.stringify(
+      {
+        type: 2,
+        application_id: "",
+        guild_id: "",
+        channel_id: "",
+        data: {
+          id: "",
+          version: "",
+          name: "",
+          type: 1,
+          options: [],
+        },
+      },
+      null,
+      2
+    )
+  );
+
+  const [importHint, setImportHint] = useState<string | null>(null);
+
+  const intervalMs = useMemo(() => {
+    const n = Number(intervalValue);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.trunc(n * (intervalUnit === "hours" ? 3_600_000 : 60_000));
+  }, [intervalValue, intervalUnit]);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    const { ok, data } = await apiJson<{ items: ScheduleItem[] } | { error: string }>("/api/schedules");
+    if (!ok || !data || !("items" in data)) {
+      setError(typeof data === "object" && data && "error" in data ? String(data.error) : "Failed to load");
+      setLoading(false);
+      return;
+    }
+    setItems(data.items);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => {
+      void load();
+    }, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const msgPending = consumeMessageScheduleDraftPending();
+    const intPending = consumeInteractionScheduleDraftPending();
+
+    if (msgPending) {
+      const raw = readMessageScheduleDraft();
+      if (raw) {
+        try {
+          const p = JSON.parse(raw) as { channelId?: string; body?: { content?: string } };
+          if (typeof p.channelId === "string") setMessageChannelId(p.channelId);
+          if (p.body && typeof p.body.content === "string") setMessageContent(p.body.content);
+          setType("message");
+          setImportHint("Loaded message form from Message tab (Use in Scheduler).");
+          return;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    if (intPending) {
+      const draft = readInteractionScheduleDraft();
+      if (draft) {
+        setInteractionJson(draft);
+        setType("interaction");
+        setImportHint("Loaded invoke payload from Interactions (Use in Scheduler).");
+      }
+    }
+  }, []);
+
+  const create = async () => {
+    setError(null);
+    if (!intervalMs || intervalMs < 60_000) {
+      setError("Interval must be at least 1 minute.");
+      return;
+    }
+    let payload: Record<string, unknown>;
+    if (type === "message") {
+      if (!messageChannelId.trim()) {
+        setError("Channel ID is required for message schedule.");
+        return;
+      }
+      payload = {
+        channelId: messageChannelId.trim(),
+        body: { content: messageContent },
+      };
+    } else {
+      try {
+        payload = { body: JSON.parse(interactionJson) as Record<string, unknown> };
+      } catch {
+        setError("Invalid interaction JSON.");
+        return;
+      }
+    }
+
+    const body = {
+      name: name.trim() || `${type}-${new Date().toISOString()}`,
+      type,
+      intervalMs,
+      enabled: true,
+      payload,
+    };
+    const { ok, data } = await apiJson("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (!ok) {
+      setError(typeof data === "object" ? JSON.stringify(data) : String(data));
+      return;
+    }
+    setName("");
+    await load();
+  };
+
+  const toggle = async (item: ScheduleItem) => {
+    const { ok, data } = await apiJson(`/api/schedules/${item.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: !item.enabled }),
+    });
+    if (!ok) {
+      setError(typeof data === "object" ? JSON.stringify(data) : String(data));
+      return;
+    }
+    await load();
+  };
+
+  const remove = async (item: ScheduleItem) => {
+    const { ok, data } = await apiJson(`/api/schedules/${item.id}`, { method: "DELETE" });
+    if (!ok) {
+      setError(typeof data === "object" ? JSON.stringify(data) : String(data));
+      return;
+    }
+    await load();
+  };
+
+  const importFromInteractions = () => {
+    setError(null);
+    setImportHint(null);
+    const draft = readInteractionScheduleDraft();
+    if (!draft) {
+      setError(
+        "No draft found. On Interactions, fill the invoke form and click “Save for Scheduler” or “Use in Scheduler”."
+      );
+      return;
+    }
+    setInteractionJson(draft);
+    setType("interaction");
+    setImportHint("Imported interaction JSON from Interactions draft.");
+  };
+
+  const importFromMessage = () => {
+    setError(null);
+    setImportHint(null);
+    const raw = readMessageScheduleDraft();
+    if (!raw) {
+      setError(
+        "No message draft found. On Message, fill Channel + Content and click “Save for Scheduler” or “Use in Scheduler”."
+      );
+      return;
+    }
+    try {
+      const p = JSON.parse(raw) as { channelId?: string; body?: { content?: string } };
+      if (typeof p.channelId === "string") setMessageChannelId(p.channelId);
+      if (p.body && typeof p.body.content === "string") setMessageContent(p.body.content);
+      setType("message");
+      setImportHint("Imported message draft from Message tab.");
+    } catch {
+      setError("Invalid message draft JSON.");
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <TokenBanner />
+      <div>
+        <h2 className="text-xl font-semibold text-white mb-2">Scheduler</h2>
+        <p className="text-slate-400 text-sm max-w-prose">
+          Add recurring interactions or messages and run them every N minutes/hours. Jobs are stored
+          locally on server and can be paused/resumed or deleted.
+        </p>
+      </div>
+
+      <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-4">
+        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Add schedule</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Name</label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="publish-selling loop"
+              className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Type</label>
+            <select
+              value={type}
+              onChange={(e) => setType(e.target.value as ScheduleType)}
+              className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+            >
+              <option value="interaction">Interaction</option>
+              <option value="message">Message</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Every</label>
+            <input
+              type="number"
+              min={1}
+              value={intervalValue}
+              onChange={(e) => setIntervalValue(e.target.value)}
+              className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-500 mb-1">Unit</label>
+            <select
+              value={intervalUnit}
+              onChange={(e) => setIntervalUnit(e.target.value as "minutes" | "hours")}
+              className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+            >
+              <option value="minutes">Minutes</option>
+              <option value="hours">Hours</option>
+            </select>
+          </div>
+        </div>
+
+        {importHint && <p className="text-xs text-emerald-400/90 mb-2">{importHint}</p>}
+
+        {type === "message" ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-slate-500">Message payload</span>
+              <button
+                type="button"
+                onClick={importFromMessage}
+                className="text-xs text-indigo-400 hover:text-indigo-300 underline"
+              >
+                Import from Message
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Channel ID</label>
+              <input
+                value={messageChannelId}
+                onChange={(e) => setMessageChannelId(e.target.value)}
+                className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">Message content</label>
+              <textarea
+                value={messageContent}
+                onChange={(e) => setMessageContent(e.target.value)}
+                rows={3}
+                className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="block text-xs text-slate-500">Interaction JSON body</label>
+              <button
+                type="button"
+                onClick={importFromInteractions}
+                className="text-xs text-indigo-400 hover:text-indigo-300 underline"
+              >
+                Import from Interactions
+              </button>
+            </div>
+            <textarea
+              value={interactionJson}
+              onChange={(e) => setInteractionJson(e.target.value)}
+              rows={12}
+              className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono"
+            />
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => void create()}
+          className="px-4 py-2 rounded-md bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-500"
+        >
+          Add schedule
+        </button>
+        {error && <pre className="text-xs text-red-400 whitespace-pre-wrap">{error}</pre>}
+      </section>
+
+      <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Jobs</h3>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="text-xs text-slate-400 hover:text-white underline"
+          >
+            Refresh
+          </button>
+        </div>
+        {loading && <p className="text-sm text-slate-500">Loading…</p>}
+        {!loading && items.length === 0 && (
+          <p className="text-sm text-slate-500">No schedules yet.</p>
+        )}
+        <div className="space-y-2">
+          {items.map((item) => (
+            <div key={item.id} className="rounded border border-slate-800 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-white">{item.name}</p>
+                  <p className="text-xs text-slate-500 font-mono">
+                    {item.type} • every {Math.max(1, Math.round(item.intervalMs / 60000))} min
+                  </p>
+                </div>
+                <span
+                  className={`text-xs px-2 py-1 rounded ${
+                    item.enabled
+                      ? "bg-emerald-900/40 text-emerald-300"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  {item.enabled ? "running" : "paused"}
+                </span>
+              </div>
+              <div className="text-xs text-slate-500 grid gap-1">
+                <div>next: {item.nextRunAt ?? "—"}</div>
+                <div>last: {item.lastRunAt ?? "—"}</div>
+                <div>last status: {item.lastStatus ?? "—"}</div>
+                {item.lastError && (
+                  <div className="text-red-400 whitespace-pre-wrap break-all">
+                    error: {item.lastError}
+                  </div>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggle(item)}
+                  className="px-3 py-1.5 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  {item.enabled ? "Pause" : "Resume"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void remove(item)}
+                  className="px-3 py-1.5 rounded-md border border-red-900 text-xs text-red-300 hover:bg-red-950/40"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+

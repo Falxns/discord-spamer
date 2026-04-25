@@ -4,6 +4,14 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { discordRequest } from "./discordClient.js";
 import {
+  createScheduledJob,
+  deleteScheduledJob,
+  initScheduler,
+  listScheduledJobs,
+  type ScheduledJob,
+  updateScheduledJob,
+} from "./scheduler.js";
+import {
   clearToken,
   hasToken,
   loadTokenFromDisk,
@@ -27,6 +35,43 @@ function sendDiscordJson(res: Response, result: Awaited<ReturnType<typeof discor
     ? "application/json"
     : "text/plain";
   res.status(result.status).type(ct).send(result.body);
+}
+
+function buildInteractionPayload(body: unknown): {
+  ok: boolean;
+  payload?: Record<string, unknown>;
+  missing?: string[];
+} {
+  const b = body as Record<string, unknown>;
+  const data = b?.data as Record<string, unknown> | undefined;
+  const missing: string[] = [];
+  if (b?.type !== 2) missing.push("type must be 2");
+  if (typeof b?.application_id !== "string") missing.push("application_id");
+  if (typeof b?.guild_id !== "string") missing.push("guild_id");
+  if (typeof b?.channel_id !== "string") missing.push("channel_id");
+  if (!data || typeof data !== "object") missing.push("data");
+  else {
+    if (typeof data.id !== "string" && typeof data.id !== "number") missing.push("data.id");
+    if (typeof data.version !== "string" && typeof data.version !== "number")
+      missing.push("data.version");
+    if (typeof data.name !== "string") missing.push("data.name");
+    if (data.type !== 1) missing.push("data.type must be 1");
+  }
+  if (missing.length) return { ok: false, missing };
+  const d = data as Record<string, unknown>;
+  return {
+    ok: true,
+    payload: {
+      ...b,
+      session_id: crypto.randomUUID(),
+      data: {
+        ...d,
+        id: String(d.id),
+        version: String(d.version),
+        options: Array.isArray(d.options) ? d.options : [],
+      },
+    },
+  };
 }
 
 // —— Settings ——
@@ -96,39 +141,13 @@ app.get("/api/discord/users/@me/guilds", requireToken, async (_req, res) => {
 });
 
 app.post("/api/discord/interactions", requireToken, async (req, res) => {
-  const b = req.body as Record<string, unknown>;
-  const data = b?.data as Record<string, unknown> | undefined;
-  const missing: string[] = [];
-  if (b?.type !== 2) missing.push("type must be 2");
-  if (typeof b?.application_id !== "string") missing.push("application_id");
-  if (typeof b?.guild_id !== "string") missing.push("guild_id");
-  if (typeof b?.channel_id !== "string") missing.push("channel_id");
-  if (!data || typeof data !== "object") missing.push("data");
-  else {
-    if (typeof data.id !== "string" && typeof data.id !== "number") missing.push("data.id");
-    if (typeof data.version !== "string" && typeof data.version !== "number")
-      missing.push("data.version");
-    if (typeof data.name !== "string") missing.push("data.name");
-    if (data.type !== 1) missing.push("data.type must be 1");
-  }
-  if (missing.length) {
-    res.status(400).json({ error: "validation", missing });
+  const built = buildInteractionPayload(req.body);
+  if (!built.ok) {
+    res.status(400).json({ error: "validation", missing: built.missing ?? [] });
     return;
   }
 
-  const d = data as Record<string, unknown>;
-  const payload = {
-    ...b,
-    session_id: crypto.randomUUID(),
-    data: {
-      ...d,
-      id: String(d.id),
-      version: String(d.version),
-      options: Array.isArray(d.options) ? d.options : [],
-    },
-  };
-
-  const result = await discordRequest("POST", "/interactions", { body: payload });
+  const result = await discordRequest("POST", "/interactions", { body: built.payload });
   sendDiscordJson(res, result);
 });
 
@@ -144,7 +163,114 @@ app.post(
   }
 );
 
+// —— Scheduler ——
+app.get("/api/schedules", (_req, res) => {
+  res.json({ items: listScheduledJobs() });
+});
+
+app.post("/api/schedules", async (req, res) => {
+  const b = req.body as Record<string, unknown>;
+  const type = b.type;
+  const intervalMs = b.intervalMs;
+  const payload = b.payload;
+  if (type !== "interaction" && type !== "message") {
+    res.status(400).json({ error: "type must be interaction or message" });
+    return;
+  }
+  if (typeof intervalMs !== "number" || !Number.isFinite(intervalMs)) {
+    res.status(400).json({ error: "intervalMs must be a number" });
+    return;
+  }
+  if (!payload || typeof payload !== "object") {
+    res.status(400).json({ error: "payload is required" });
+    return;
+  }
+
+  if (type === "interaction") {
+    const inner = (payload as Record<string, unknown>).body;
+    const built = buildInteractionPayload(inner);
+    if (!built.ok) {
+      res.status(400).json({ error: "invalid interaction payload", missing: built.missing ?? [] });
+      return;
+    }
+  } else {
+    const p = payload as Record<string, unknown>;
+    if (typeof p.channelId !== "string" || !p.channelId.trim()) {
+      res.status(400).json({ error: "message payload requires channelId" });
+      return;
+    }
+  }
+
+  try {
+    const created = await createScheduledJob({
+      name: typeof b.name === "string" ? b.name : "",
+      type,
+      intervalMs,
+      enabled: typeof b.enabled === "boolean" ? b.enabled : true,
+      payload: payload as Record<string, unknown>,
+    });
+    res.status(201).json(created);
+  } catch (e) {
+    res.status(400).json({ error: String(e) });
+  }
+});
+
+app.patch("/api/schedules/:id", async (req, res) => {
+  const b = req.body as Record<string, unknown>;
+  const patch: { enabled?: boolean; intervalMs?: number; name?: string } = {};
+  if (typeof b.enabled === "boolean") patch.enabled = b.enabled;
+  if (typeof b.intervalMs === "number") patch.intervalMs = b.intervalMs;
+  if (typeof b.name === "string") patch.name = b.name;
+  try {
+    const updated = await updateScheduledJob(req.params.id, patch);
+    if (!updated) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.json(updated);
+  } catch (e) {
+    res.status(400).json({ error: String(e) });
+  }
+});
+
+app.delete("/api/schedules/:id", async (req, res) => {
+  const ok = await deleteScheduledJob(req.params.id);
+  if (!ok) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+  res.status(204).end();
+});
+
 await loadTokenFromDisk();
+await initScheduler(async (job: ScheduledJob) => {
+  if (!hasToken()) {
+    return { status: 401, error: "no_token" };
+  }
+  if (job.type === "message") {
+    const p = job.payload as Record<string, unknown>;
+    const channelId = typeof p.channelId === "string" ? p.channelId : "";
+    const body = (p.body as Record<string, unknown> | undefined) ?? {};
+    if (!channelId) return { status: 400, error: "missing channelId" };
+    const result = await discordRequest("POST", `/channels/${encodeURIComponent(channelId)}/messages`, {
+      body,
+    });
+    return {
+      status: result.status,
+      error: result.status >= 400 ? result.body.slice(0, 2000) : undefined,
+    };
+  }
+  const raw = (job.payload as Record<string, unknown>).body;
+  const built = buildInteractionPayload(raw);
+  if (!built.ok) {
+    return { status: 400, error: `invalid_interaction_payload: ${(built.missing ?? []).join(", ")}` };
+  }
+  const result = await discordRequest("POST", "/interactions", { body: built.payload });
+  return {
+    status: result.status,
+    error: result.status >= 400 ? result.body.slice(0, 2000) : undefined,
+  };
+});
 app.listen(PORT, () => {
   console.log(`API http://localhost:${PORT}`);
 });

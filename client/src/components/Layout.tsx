@@ -2,6 +2,7 @@ import { Link, Outlet } from "react-router-dom";
 
 const nav = [
   { to: "/", label: "Interactions" },
+  { to: "/scheduler", label: "Scheduler" },
   { to: "/settings", label: "Settings" },
   { to: "/message", label: "Message" },
   { to: "/raw", label: "Raw GET" },

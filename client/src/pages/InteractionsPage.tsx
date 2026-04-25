@@ -1,7 +1,9 @@
 import { ApplicationCommandOptionType } from "discord-api-types/v10";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { TokenBanner } from "../components/TokenBanner";
 import { apiJson } from "../lib/api";
+import { saveInteractionScheduleDraftForScheduler, saveInteractionScheduleDraftOnly } from "../lib/interactionScheduleDraft";
 import { parseCommandIndex } from "../lib/parseCommandIndex";
 import type { InteractionInvokeBody, ParsedSlashCommand, SlashOptionPayload } from "../types/discord";
 
@@ -15,6 +17,7 @@ type OptionRow = {
 };
 
 export function InteractionsPage() {
+  const navigate = useNavigate();
   const [guildId, setGuildId] = useState("");
   const [channelId, setChannelId] = useState("");
   const [rawJson, setRawJson] = useState("");
@@ -23,12 +26,14 @@ export function InteractionsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [invokeError, setInvokeError] = useState<string | null>(null);
   const [invokeOk, setInvokeOk] = useState<string | null>(null);
+  const [schedulerHint, setSchedulerHint] = useState<string | null>(null);
 
   const [applicationId, setApplicationId] = useState("");
   const [cmdId, setCmdId] = useState("");
   const [cmdVersion, setCmdVersion] = useState("");
   const [cmdName, setCmdName] = useState("");
   const [optionRows, setOptionRows] = useState<OptionRow[]>([]);
+  const [guildsJson, setGuildsJson] = useState<string | null>(null);
 
   const canLoad = guildId.trim().length > 0;
   const searchTerm = search.trim().toLowerCase();
@@ -114,22 +119,44 @@ export function InteractionsPage() {
       });
   };
 
+  const buildInvokeBody = (): InteractionInvokeBody => ({
+    type: 2,
+    application_id: applicationId.trim(),
+    guild_id: guildId.trim(),
+    channel_id: channelId.trim(),
+    data: {
+      id: cmdId.trim(),
+      version: cmdVersion.trim(),
+      name: cmdName.trim(),
+      type: 1,
+      options: buildOptions(),
+    },
+  });
+
+  const invokeMissingFields = useMemo(() => {
+    const m: string[] = [];
+    if (!applicationId.trim()) m.push("application_id");
+    if (!guildId.trim()) m.push("guild_id (Discovery)");
+    if (!channelId.trim()) m.push("channel_id (Discovery — required for invoke)");
+    if (!cmdId.trim()) m.push("data.id");
+    if (!cmdVersion.trim()) m.push("data.version");
+    if (!cmdName.trim()) m.push("data.name");
+    for (const row of optionRows) {
+      if (!row.name.trim()) continue;
+      if (row.required && !String(row.value ?? "").trim()) {
+        m.push(`option "${row.name}"`);
+      }
+    }
+    return m;
+  }, [applicationId, guildId, channelId, cmdId, cmdVersion, cmdName, optionRows]);
+
+  const canInvoke = invokeMissingFields.length === 0;
+
   const invoke = async () => {
     setInvokeError(null);
     setInvokeOk(null);
-    const body: InteractionInvokeBody = {
-      type: 2,
-      application_id: applicationId.trim(),
-      guild_id: guildId.trim(),
-      channel_id: channelId.trim(),
-      data: {
-        id: cmdId.trim(),
-        version: cmdVersion.trim(),
-        name: cmdName.trim(),
-        type: 1,
-        options: buildOptions(),
-      },
-    };
+    if (!canInvoke) return;
+    const body = buildInvokeBody();
     const { ok, status, data } = await apiJson<unknown>("/api/discord/interactions", {
       method: "POST",
       body: JSON.stringify(body),
@@ -142,15 +169,21 @@ export function InteractionsPage() {
     }
   };
 
-  const canInvoke =
-    applicationId.trim() &&
-    guildId.trim() &&
-    channelId.trim() &&
-    cmdId.trim() &&
-    cmdVersion.trim() &&
-    cmdName.trim();
-
-  const [guildsJson, setGuildsJson] = useState<string | null>(null);
+  const copyInvokeToScheduler = (navigateAfter: boolean) => {
+    setSchedulerHint(null);
+    if (!canInvoke) {
+      setSchedulerHint(`Complete: ${invokeMissingFields.join(", ")}`);
+      return;
+    }
+    const json = JSON.stringify(buildInvokeBody(), null, 2);
+    if (navigateAfter) {
+      saveInteractionScheduleDraftForScheduler(json);
+      navigate("/scheduler");
+    } else {
+      saveInteractionScheduleDraftOnly(json);
+      setSchedulerHint("Saved for Scheduler. Open the Scheduler tab and click “Import from Interactions”.");
+    }
+  };
 
   const loadGuilds = async () => {
     setGuildsJson(null);
@@ -184,7 +217,9 @@ export function InteractionsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Channel ID (optional query)</label>
+            <label className="block text-xs text-slate-500 mb-1">
+              Channel ID (optional for discovery query; required for invoke below)
+            </label>
             <input
               value={channelId}
               onChange={(e) => setChannelId(e.target.value)}
@@ -317,7 +352,8 @@ export function InteractionsPage() {
           </div>
         </div>
         <p className="text-xs text-slate-500">
-          Guild / channel for invoke use the same fields as discovery above.
+          Invoke uses the same <strong className="text-slate-400">Guild ID</strong> and{" "}
+          <strong className="text-slate-400">Channel ID</strong> as in Discovery (channel cannot be empty for POST).
         </p>
         <div className="space-y-2">
           <div className="flex items-center justify-between">
@@ -400,14 +436,38 @@ export function InteractionsPage() {
             </div>
           ))}
         </div>
-        <button
-          type="button"
-          disabled={!canInvoke}
-          onClick={() => void invoke()}
-          className="px-4 py-2 rounded-md bg-emerald-700 text-white text-sm font-medium disabled:opacity-40 hover:bg-emerald-600"
-        >
-          POST /interactions
-        </button>
+        {invokeMissingFields.length > 0 && (
+          <p className="text-xs text-amber-200/90">
+            Buttons stay disabled until these are set: {invokeMissingFields.join(", ")}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2 items-center">
+          <button
+            type="button"
+            disabled={!canInvoke}
+            onClick={() => void invoke()}
+            className="px-4 py-2 rounded-md bg-emerald-700 text-white text-sm font-medium disabled:opacity-40 hover:bg-emerald-600"
+          >
+            POST /interactions
+          </button>
+          <button
+            type="button"
+            disabled={!canInvoke}
+            onClick={() => copyInvokeToScheduler(true)}
+            className="px-4 py-2 rounded-md border border-slate-600 text-slate-200 text-sm font-medium disabled:opacity-40 hover:bg-slate-800"
+          >
+            Use in Scheduler
+          </button>
+          <button
+            type="button"
+            disabled={!canInvoke}
+            onClick={() => copyInvokeToScheduler(false)}
+            className="px-4 py-2 rounded-md border border-slate-700 text-slate-400 text-sm disabled:opacity-40 hover:bg-slate-800 hover:text-slate-200"
+          >
+            Save for Scheduler
+          </button>
+        </div>
+        {schedulerHint && <p className="text-xs text-amber-200/90">{schedulerHint}</p>}
         {invokeOk && (
           <pre className="text-xs text-emerald-300/90 whitespace-pre-wrap break-all">{invokeOk}</pre>
         )}

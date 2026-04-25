@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { InteractionsPage } from "./pages/InteractionsPage";
 import { MessagePage } from "./pages/MessagePage";
 import { RawGetPage } from "./pages/RawGetPage";
+import { SchedulerPage } from "./pages/SchedulerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export default function App() {
@@ -10,6 +11,7 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<InteractionsPage />} />
+        <Route path="scheduler" element={<SchedulerPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="message" element={<MessagePage />} />
         <Route path="raw" element={<RawGetPage />} />
