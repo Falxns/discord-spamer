@@ -26,6 +26,25 @@ type ScheduleItem = {
   lastError?: string;
 };
 
+type EditDraft = {
+  id: string;
+  name: string;
+  intervalValue: string;
+  intervalUnit: "minutes" | "hours";
+  messageChannelId: string;
+  messageContent: string;
+  interactionJson: string;
+  jobType: ScheduleType;
+};
+
+function splitInterval(intervalMs: number): { value: string; unit: "minutes" | "hours" } {
+  if (intervalMs > 0 && intervalMs % 3_600_000 === 0) {
+    return { value: String(intervalMs / 3_600_000), unit: "hours" };
+  }
+  const minutes = Math.max(1, Math.round(intervalMs / 60_000));
+  return { value: String(minutes), unit: "minutes" };
+}
+
 export function SchedulerPage() {
   const { t } = useI18n();
   const [items, setItems] = useState<ScheduleItem[]>([]);
@@ -60,6 +79,7 @@ export function SchedulerPage() {
 
   const [importHintKey, setImportHintKey] = useState<string | null>(null);
   const [addScheduleOpen, setAddScheduleOpen] = useState(false);
+  const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
 
   const intervalMs = useMemo(() => {
     const n = Number(intervalValue);
@@ -185,6 +205,91 @@ export function SchedulerPage() {
       setError(typeof data === "object" ? JSON.stringify(data) : String(data));
       return;
     }
+    if (editDraft?.id === item.id) setEditDraft(null);
+    await load();
+  };
+
+  const openEdit = (item: ScheduleItem) => {
+    setError(null);
+    setImportHintKey(null);
+    const { value, unit } = splitInterval(item.intervalMs);
+    if (item.type === "message") {
+      const p = item.payload as Record<string, unknown>;
+      const body = (p.body as Record<string, unknown> | undefined) ?? {};
+      setEditDraft({
+        id: item.id,
+        name: item.name,
+        intervalValue: value,
+        intervalUnit: unit,
+        messageChannelId: typeof p.channelId === "string" ? p.channelId : "",
+        messageContent: typeof body.content === "string" ? body.content : "",
+        interactionJson: "",
+        jobType: "message",
+      });
+    } else {
+      setEditDraft({
+        id: item.id,
+        name: item.name,
+        intervalValue: value,
+        intervalUnit: unit,
+        messageChannelId: "",
+        messageContent: "",
+        interactionJson: JSON.stringify(
+          (item.payload as Record<string, unknown>).body ?? {},
+          null,
+          2
+        ),
+        jobType: "interaction",
+      });
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!editDraft) return;
+    setError(null);
+    const n = Number(editDraft.intervalValue);
+    const intervalMs =
+      !Number.isFinite(n) || n <= 0
+        ? 0
+        : Math.trunc(n * (editDraft.intervalUnit === "hours" ? 3_600_000 : 60_000));
+    if (!intervalMs || intervalMs < 60_000) {
+      setError(t("scheduler.errInterval"));
+      return;
+    }
+
+    let payload: Record<string, unknown>;
+    if (editDraft.jobType === "message") {
+      if (!editDraft.messageChannelId.trim()) {
+        setError(t("scheduler.errChannelMessage"));
+        return;
+      }
+      payload = {
+        channelId: editDraft.messageChannelId.trim(),
+        body: { content: editDraft.messageContent },
+      };
+    } else {
+      try {
+        payload = { body: JSON.parse(editDraft.interactionJson) as Record<string, unknown> };
+      } catch {
+        setError(t("scheduler.errInvalidInteractionJson"));
+        return;
+      }
+    }
+
+    const body = {
+      name: editDraft.name.trim(),
+      intervalMs,
+      payload,
+    };
+    const { ok, data } = await apiJson(`/api/schedules/${editDraft.id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+    if (!ok) {
+      setError(typeof data === "object" ? JSON.stringify(data) : String(data));
+      return;
+    }
+    setEditDraft(null);
     await load();
   };
 
@@ -376,65 +481,186 @@ export function SchedulerPage() {
           <p className="text-sm text-slate-500">{t("scheduler.noJobs")}</p>
         )}
         <div className="space-y-2">
-          {items.map((item) => (
-            <div key={item.id} className="rounded border border-slate-800 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium text-white">{item.name}</p>
-                  <p className="text-xs text-slate-500 font-mono">
-                    {t("scheduler.jobMeta", {
-                      type:
-                        item.type === "interaction"
-                          ? t("scheduler.typeInteraction")
-                          : t("scheduler.typeMessage"),
-                      minutes: String(Math.max(1, Math.round(item.intervalMs / 60000))),
-                    })}
-                  </p>
+          {items.map((item) => {
+            const d = editDraft?.id === item.id ? editDraft : null;
+            return (
+              <div key={item.id} className="rounded border border-slate-800 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">{item.name}</p>
+                    <p className="text-xs text-slate-500 font-mono">
+                      {t("scheduler.jobMeta", {
+                        type:
+                          item.type === "interaction"
+                            ? t("scheduler.typeInteraction")
+                            : t("scheduler.typeMessage"),
+                        minutes: String(Math.max(1, Math.round(item.intervalMs / 60000))),
+                      })}
+                    </p>
+                  </div>
+                  <span
+                    className={`text-xs px-2 py-1 rounded ${
+                      item.enabled
+                        ? "bg-emerald-900/40 text-emerald-300"
+                        : "bg-slate-800 text-slate-400"
+                    }`}
+                  >
+                    {item.enabled ? t("scheduler.statusRunning") : t("scheduler.statusPaused")}
+                  </span>
                 </div>
-                <span
-                  className={`text-xs px-2 py-1 rounded ${
-                    item.enabled
-                      ? "bg-emerald-900/40 text-emerald-300"
-                      : "bg-slate-800 text-slate-400"
-                  }`}
-                >
-                  {item.enabled ? t("scheduler.statusRunning") : t("scheduler.statusPaused")}
-                </span>
-              </div>
-              <div className="text-xs text-slate-500 grid gap-1">
-                <div>
-                  {t("scheduler.next")} {item.nextRunAt ?? t("common.emDash")}
+                <div className="text-xs text-slate-500 grid gap-1">
+                  <div>
+                    {t("scheduler.next")} {item.nextRunAt ?? t("common.emDash")}
+                  </div>
+                  <div>
+                    {t("scheduler.last")} {item.lastRunAt ?? t("common.emDash")}
+                  </div>
+                  <div>
+                    {t("scheduler.lastStatus")}{" "}
+                    {item.lastStatus === undefined ? (
+                      <span>{t("common.emDash")}</span>
+                    ) : (
+                      <span
+                        className={
+                          item.lastStatus >= 200 && item.lastStatus < 300
+                            ? "text-emerald-400 font-mono font-medium"
+                            : "text-red-400 font-mono font-medium"
+                        }
+                      >
+                        {item.lastStatus}
+                      </span>
+                    )}
+                  </div>
+                  {item.lastError && (
+                    <div className="text-red-400 whitespace-pre-wrap break-all">
+                      {t("scheduler.errorLabel")} {item.lastError}
+                    </div>
+                  )}
                 </div>
-                <div>
-                  {t("scheduler.last")} {item.lastRunAt ?? t("common.emDash")}
-                </div>
-                <div>
-                  {t("scheduler.lastStatus")} {item.lastStatus ?? t("common.emDash")}
-                </div>
-                {item.lastError && (
-                  <div className="text-red-400 whitespace-pre-wrap break-all">
-                    {t("scheduler.errorLabel")} {item.lastError}
+                {d && (
+                  <div className="rounded border border-indigo-900/40 bg-slate-950/60 p-3 space-y-3">
+                    <p className="text-xs font-medium text-indigo-300/90 uppercase tracking-wide">
+                      {t("scheduler.editJob")}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      <span className="text-slate-400">{t("scheduler.type")}:</span>{" "}
+                      {d.jobType === "interaction"
+                        ? t("scheduler.typeInteraction")
+                        : t("scheduler.typeMessage")}
+                    </p>
+                    <p className="text-xs text-slate-600">{t("scheduler.editTypeHint")}</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">{t("scheduler.name")}</label>
+                        <input
+                          value={d.name}
+                          onChange={(e) => setEditDraft({ ...d, name: e.target.value })}
+                          className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div />
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">{t("scheduler.every")}</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={d.intervalValue}
+                          onChange={(e) => setEditDraft({ ...d, intervalValue: e.target.value })}
+                          className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">{t("scheduler.unit")}</label>
+                        <select
+                          value={d.intervalUnit}
+                          onChange={(e) =>
+                            setEditDraft({
+                              ...d,
+                              intervalUnit: e.target.value as "minutes" | "hours",
+                            })
+                          }
+                          className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+                        >
+                          <option value="minutes">{t("scheduler.unitMinutes")}</option>
+                          <option value="hours">{t("scheduler.unitHours")}</option>
+                        </select>
+                      </div>
+                    </div>
+                    {d.jobType === "message" ? (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs text-slate-500 mb-1">{t("scheduler.channelId")}</label>
+                          <input
+                            value={d.messageChannelId}
+                            onChange={(e) => setEditDraft({ ...d, messageChannelId: e.target.value })}
+                            className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-500 mb-1">{t("scheduler.messageContent")}</label>
+                          <textarea
+                            value={d.messageContent}
+                            onChange={(e) => setEditDraft({ ...d, messageContent: e.target.value })}
+                            rows={4}
+                            className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">{t("scheduler.interactionJson")}</label>
+                        <textarea
+                          value={d.interactionJson}
+                          onChange={(e) => setEditDraft({ ...d, interactionJson: e.target.value })}
+                          rows={10}
+                          className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono"
+                        />
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void saveEdit()}
+                        className="px-3 py-1.5 rounded-md bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-500"
+                      >
+                        {t("scheduler.saveChanges")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditDraft(null)}
+                        className="px-3 py-1.5 rounded-md border border-slate-600 text-xs text-slate-200 hover:bg-slate-800"
+                      >
+                        {t("scheduler.cancel")}
+                      </button>
+                    </div>
                   </div>
                 )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => (d ? setEditDraft(null) : openEdit(item))}
+                    className="px-3 py-1.5 rounded-md border border-slate-600 text-xs text-slate-200 hover:bg-slate-800"
+                  >
+                    {d ? t("scheduler.closeEditor") : t("scheduler.edit")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggle(item)}
+                    className="px-3 py-1.5 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800"
+                  >
+                    {item.enabled ? t("scheduler.pause") : t("scheduler.resume")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void remove(item)}
+                    className="px-3 py-1.5 rounded-md border border-red-900 text-xs text-red-300 hover:bg-red-950/40"
+                  >
+                    {t("scheduler.delete")}
+                  </button>
+                </div>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void toggle(item)}
-                  className="px-3 py-1.5 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800"
-                >
-                  {item.enabled ? t("scheduler.pause") : t("scheduler.resume")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void remove(item)}
-                  className="px-3 py-1.5 rounded-md border border-red-900 text-xs text-red-300 hover:bg-red-950/40"
-                >
-                  {t("scheduler.delete")}
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </div>

@@ -160,10 +160,19 @@ export async function createScheduledJob(input: {
 
 export async function updateScheduledJob(
   id: string,
-  patch: { enabled?: boolean; intervalMs?: number; name?: string }
+  patch: {
+    enabled?: boolean;
+    intervalMs?: number;
+    name?: string;
+    payload?: Record<string, unknown>;
+  }
 ): Promise<ScheduledJob | null> {
   const job = jobs.find((x) => x.id === id);
   if (!job) return null;
+
+  const prevEnabled = job.enabled;
+  const prevIntervalMs = job.intervalMs;
+
   if (typeof patch.name === "string") {
     const n = patch.name.trim();
     if (n) job.name = n;
@@ -171,17 +180,30 @@ export async function updateScheduledJob(
   if (typeof patch.intervalMs === "number") {
     job.intervalMs = ensureInterval(patch.intervalMs);
   }
+  if (typeof patch.payload === "object" && patch.payload !== null && !Array.isArray(patch.payload)) {
+    job.payload = patch.payload;
+  }
   if (typeof patch.enabled === "boolean") {
     job.enabled = patch.enabled;
   }
+
   job.updatedAt = nowIso();
-  if (job.enabled) {
-    job.nextRunAt = new Date(Date.now() + job.intervalMs).toISOString();
-    armJob(job);
-  } else {
+
+  if (!job.enabled) {
     job.nextRunAt = undefined;
     clearTimer(job.id);
+    await persist();
+    return job;
   }
+
+  const resumed = !prevEnabled && job.enabled;
+  const intervalChanged =
+    typeof patch.intervalMs === "number" && job.intervalMs !== prevIntervalMs;
+  if (resumed || intervalChanged) {
+    job.nextRunAt = new Date(Date.now() + job.intervalMs).toISOString();
+  }
+
+  armJob(job);
   await persist();
   return job;
 }

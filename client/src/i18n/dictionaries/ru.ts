@@ -133,6 +133,13 @@ export const ru: Record<string, string> = {
   "scheduler.pause": "Пауза",
   "scheduler.resume": "Продолжить",
   "scheduler.delete": "Удалить",
+  "scheduler.edit": "Изменить",
+  "scheduler.editJob": "Редактирование",
+  "scheduler.editTypeHint":
+    "Тип задания нельзя сменить. Чтобы переключиться между сообщением и взаимодействием, создайте новое расписание.",
+  "scheduler.saveChanges": "Сохранить",
+  "scheduler.cancel": "Отмена",
+  "scheduler.closeEditor": "Закрыть редактор",
   "scheduler.errNoInteractionDraft":
     "Черновик не найден. На вкладке «Взаимодействия» заполните форму и нажмите «Сохранить для планировщика» или «В планировщик».",
   "scheduler.errNoMessageDraft":

@@ -133,6 +133,12 @@ export const en: Record<string, string> = {
   "scheduler.pause": "Pause",
   "scheduler.resume": "Resume",
   "scheduler.delete": "Delete",
+  "scheduler.edit": "Edit",
+  "scheduler.editJob": "Edit job",
+  "scheduler.editTypeHint": "Job type cannot be changed. Add a new schedule to switch between message and interaction.",
+  "scheduler.saveChanges": "Save changes",
+  "scheduler.cancel": "Cancel",
+  "scheduler.closeEditor": "Close editor",
   "scheduler.errNoInteractionDraft":
     "No draft found. On Interactions, fill the invoke form and click “Save for Scheduler” or “Use in Scheduler”.",
   "scheduler.errNoMessageDraft":

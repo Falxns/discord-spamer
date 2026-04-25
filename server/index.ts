@@ -217,10 +217,62 @@ app.post("/api/schedules", async (req, res) => {
 
 app.patch("/api/schedules/:id", async (req, res) => {
   const b = req.body as Record<string, unknown>;
-  const patch: { enabled?: boolean; intervalMs?: number; name?: string } = {};
-  if (typeof b.enabled === "boolean") patch.enabled = b.enabled;
-  if (typeof b.intervalMs === "number") patch.intervalMs = b.intervalMs;
-  if (typeof b.name === "string") patch.name = b.name;
+  const existing = listScheduledJobs().find((j) => j.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: "not_found" });
+    return;
+  }
+
+  const patch: {
+    enabled?: boolean;
+    intervalMs?: number;
+    name?: string;
+    payload?: Record<string, unknown>;
+  } = {};
+
+  if ("enabled" in b && typeof b.enabled === "boolean") patch.enabled = b.enabled;
+  if ("intervalMs" in b) {
+    if (typeof b.intervalMs !== "number" || !Number.isFinite(b.intervalMs)) {
+      res.status(400).json({ error: "intervalMs must be a number" });
+      return;
+    }
+    patch.intervalMs = b.intervalMs;
+  }
+  if ("name" in b && typeof b.name === "string") patch.name = b.name;
+
+  if ("payload" in b) {
+    if (!b.payload || typeof b.payload !== "object" || Array.isArray(b.payload)) {
+      res.status(400).json({ error: "payload must be an object" });
+      return;
+    }
+    const payload = b.payload as Record<string, unknown>;
+    if (existing.type === "interaction") {
+      const inner = payload.body;
+      const built = buildInteractionPayload(inner);
+      if (!built.ok) {
+        res.status(400).json({ error: "invalid interaction payload", missing: built.missing ?? [] });
+        return;
+      }
+      patch.payload = { body: inner } as Record<string, unknown>;
+    } else {
+      if (typeof payload.channelId !== "string" || !payload.channelId.trim()) {
+        res.status(400).json({ error: "message payload requires channelId" });
+        return;
+      }
+      patch.payload = payload;
+    }
+  }
+
+  if (
+    patch.enabled === undefined &&
+    patch.intervalMs === undefined &&
+    patch.name === undefined &&
+    patch.payload === undefined
+  ) {
+    res.status(400).json({ error: "no fields to update" });
+    return;
+  }
+
   try {
     const updated = await updateScheduledJob(req.params.id, patch);
     if (!updated) {
