@@ -4,6 +4,10 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { discordRequest } from "./discordClient.js";
 import {
+  hasInvalidInteractionCommandVersionError,
+  tryRefreshInteractionCommandVersion,
+} from "./interactionVersionRetry.js";
+import {
   createScheduledJob,
   deleteScheduledJob,
   initScheduler,
@@ -141,13 +145,24 @@ app.get("/api/discord/users/@me/guilds", requireToken, async (_req, res) => {
 });
 
 app.post("/api/discord/interactions", requireToken, async (req, res) => {
-  const built = buildInteractionPayload(req.body);
+  const raw = req.body as Record<string, unknown>;
+  let built = buildInteractionPayload(raw);
   if (!built.ok) {
     res.status(400).json({ error: "validation", missing: built.missing ?? [] });
     return;
   }
 
-  const result = await discordRequest("POST", "/interactions", { body: built.payload });
+  let result = await discordRequest("POST", "/interactions", { body: built.payload });
+  if (
+    result.status >= 400 &&
+    hasInvalidInteractionCommandVersionError(result.body) &&
+    (await tryRefreshInteractionCommandVersion(raw))
+  ) {
+    built = buildInteractionPayload(raw);
+    if (built.ok) {
+      result = await discordRequest("POST", "/interactions", { body: built.payload });
+    }
+  }
   sendDiscordJson(res, result);
 });
 
@@ -313,11 +328,25 @@ await initScheduler(async (job: ScheduledJob) => {
     };
   }
   const raw = (job.payload as Record<string, unknown>).body;
-  const built = buildInteractionPayload(raw);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { status: 400, error: "missing interaction body" };
+  }
+  const rawObj = raw as Record<string, unknown>;
+  let built = buildInteractionPayload(rawObj);
   if (!built.ok) {
     return { status: 400, error: `invalid_interaction_payload: ${(built.missing ?? []).join(", ")}` };
   }
-  const result = await discordRequest("POST", "/interactions", { body: built.payload });
+  let result = await discordRequest("POST", "/interactions", { body: built.payload });
+  if (
+    result.status >= 400 &&
+    hasInvalidInteractionCommandVersionError(result.body) &&
+    (await tryRefreshInteractionCommandVersion(rawObj))
+  ) {
+    built = buildInteractionPayload(rawObj);
+    if (built.ok) {
+      result = await discordRequest("POST", "/interactions", { body: built.payload });
+    }
+  }
   return {
     status: result.status,
     error: result.status >= 400 ? result.body.slice(0, 2000) : undefined,
