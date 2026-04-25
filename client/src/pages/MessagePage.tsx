@@ -2,15 +2,17 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { TokenBanner } from "../components/TokenBanner";
 import { apiJson } from "../lib/api";
+import { useI18n } from "../i18n/I18nProvider";
 import { saveMessageScheduleDraftForScheduler, saveMessageScheduleDraftOnly } from "../lib/interactionScheduleDraft";
 
 export function MessagePage() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [channelId, setChannelId] = useState("");
   const [content, setContent] = useState("");
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [schedulerHint, setSchedulerHint] = useState<string | null>(null);
+  const [schedulerHintKey, setSchedulerHintKey] = useState<string | null>(null);
 
   const canCopyToScheduler = Boolean(channelId.trim() && content.trim());
 
@@ -20,9 +22,9 @@ export function MessagePage() {
   });
 
   const copyToScheduler = (navigateAfter: boolean) => {
-    setSchedulerHint(null);
+    setSchedulerHintKey(null);
     if (!canCopyToScheduler) {
-      setSchedulerHint("Enter both Channel ID and Content before copying to Scheduler.");
+      setSchedulerHintKey("message.hint.needChannelAndContent");
       return;
     }
     const payload = buildMessageSchedulePayload();
@@ -31,7 +33,7 @@ export function MessagePage() {
       navigate("/scheduler");
     } else {
       saveMessageScheduleDraftOnly(payload);
-      setSchedulerHint('Saved for Scheduler. Open the Scheduler tab and click “Import from Message”.');
+      setSchedulerHintKey("message.hint.savedForScheduler");
     }
   };
 
@@ -53,11 +55,11 @@ export function MessagePage() {
   return (
     <div className="space-y-6">
       <TokenBanner />
-      <h2 className="text-xl font-semibold text-white">Send message</h2>
-      <p className="text-slate-400 text-sm">POST create message for a channel (plain text content).</p>
+      <h2 className="text-xl font-semibold text-white">{t("message.title")}</h2>
+      <p className="text-slate-400 text-sm">{t("message.intro")}</p>
       <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-3 max-w-xl">
         <div>
-          <label className="block text-xs text-slate-500 mb-1">Channel ID</label>
+          <label className="block text-xs text-slate-500 mb-1">{t("message.channelId")}</label>
           <input
             value={channelId}
             onChange={(e) => setChannelId(e.target.value)}
@@ -65,7 +67,7 @@ export function MessagePage() {
           />
         </div>
         <div>
-          <label className="block text-xs text-slate-500 mb-1">Content</label>
+          <label className="block text-xs text-slate-500 mb-1">{t("message.content")}</label>
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
@@ -80,7 +82,7 @@ export function MessagePage() {
             onClick={() => void send()}
             className="px-4 py-2 rounded-md bg-indigo-600 text-white text-sm disabled:opacity-40"
           >
-            Send
+            {t("message.send")}
           </button>
           <button
             type="button"
@@ -88,7 +90,7 @@ export function MessagePage() {
             onClick={() => copyToScheduler(true)}
             className="px-4 py-2 rounded-md border border-slate-600 text-slate-200 text-sm font-medium disabled:opacity-40 hover:bg-slate-800"
           >
-            Use in Scheduler
+            {t("message.useInScheduler")}
           </button>
           <button
             type="button"
@@ -96,10 +98,10 @@ export function MessagePage() {
             onClick={() => copyToScheduler(false)}
             className="px-4 py-2 rounded-md border border-slate-700 text-slate-400 text-sm disabled:opacity-40 hover:bg-slate-800 hover:text-slate-200"
           >
-            Save for Scheduler
+            {t("message.saveForScheduler")}
           </button>
         </div>
-        {schedulerHint && <p className="text-xs text-amber-200/90">{schedulerHint}</p>}
+        {schedulerHintKey && <p className="text-xs text-amber-200/90">{t(schedulerHintKey)}</p>}
         {result && <pre className="text-xs text-emerald-300 overflow-x-auto">{result}</pre>}
         {error && <pre className="text-xs text-red-400 overflow-x-auto">{error}</pre>}
       </div>

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { TokenBanner } from "../components/TokenBanner";
 import { apiJson } from "../lib/api";
+import { useI18n } from "../i18n/I18nProvider";
 import { saveInteractionScheduleDraftForScheduler, saveInteractionScheduleDraftOnly } from "../lib/interactionScheduleDraft";
 import { parseCommandIndex } from "../lib/parseCommandIndex";
 import type { InteractionInvokeBody, ParsedSlashCommand, SlashOptionPayload } from "../types/discord";
@@ -17,6 +18,7 @@ type OptionRow = {
 };
 
 export function InteractionsPage() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [guildId, setGuildId] = useState("");
   const [channelId, setChannelId] = useState("");
@@ -26,7 +28,10 @@ export function InteractionsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [invokeError, setInvokeError] = useState<string | null>(null);
   const [invokeOk, setInvokeOk] = useState<string | null>(null);
-  const [schedulerHint, setSchedulerHint] = useState<string | null>(null);
+  const [schedulerHint, setSchedulerHint] = useState<{
+    key: string;
+    params?: Record<string, string | number>;
+  } | null>(null);
 
   const [applicationId, setApplicationId] = useState("");
   const [cmdId, setCmdId] = useState("");
@@ -106,16 +111,16 @@ export function InteractionsPage() {
     return optionRows
       .filter((r) => r.name.trim())
       .map((r) => {
-        const t = Number(r.type);
+        const optTypeNum = Number(r.type);
         let value: string | number | boolean = r.value;
-        if (t === 4 || t === 5) {
+        if (optTypeNum === 4 || optTypeNum === 5) {
           const n = Number(r.value);
           if (!Number.isNaN(n)) value = n;
         }
-        if (t === 5) {
+        if (optTypeNum === 5) {
           value = r.value === "true" || r.value === "1";
         }
-        return { type: t, name: r.name.trim(), value };
+        return { type: optTypeNum, name: r.name.trim(), value };
       });
   };
 
@@ -133,24 +138,38 @@ export function InteractionsPage() {
     },
   });
 
-  const invokeMissingFields = useMemo(() => {
+  const invokeMissingTags = useMemo(() => {
     const m: string[] = [];
-    if (!applicationId.trim()) m.push("application_id");
-    if (!guildId.trim()) m.push("guild_id (Discovery)");
-    if (!channelId.trim()) m.push("channel_id (Discovery — required for invoke)");
-    if (!cmdId.trim()) m.push("data.id");
-    if (!cmdVersion.trim()) m.push("data.version");
-    if (!cmdName.trim()) m.push("data.name");
-    for (const row of optionRows) {
-      if (!row.name.trim()) continue;
+    if (!applicationId.trim()) m.push("applicationId");
+    if (!guildId.trim()) m.push("guildId");
+    if (!channelId.trim()) m.push("channelId");
+    if (!cmdId.trim()) m.push("cmdId");
+    if (!cmdVersion.trim()) m.push("cmdVersion");
+    if (!cmdName.trim()) m.push("cmdName");
+    optionRows.forEach((row, i) => {
+      if (!row.name.trim()) return;
       if (row.required && !String(row.value ?? "").trim()) {
-        m.push(`option "${row.name}"`);
+        m.push(`optionRow:${i}`);
       }
-    }
+    });
     return m;
   }, [applicationId, guildId, channelId, cmdId, cmdVersion, cmdName, optionRows]);
 
-  const canInvoke = invokeMissingFields.length === 0;
+  const invokeMissingLabels = useMemo(
+    () =>
+      invokeMissingTags.map((tag) => {
+        const opt = /^optionRow:(\d+)$/.exec(tag);
+        if (opt) {
+          const i = Number(opt[1]);
+          const name = optionRows[i]?.name ?? "";
+          return t("interactions.missing.optionValue", { name });
+        }
+        return t(`interactions.missing.${tag}`);
+      }),
+    [invokeMissingTags, optionRows, t]
+  );
+
+  const canInvoke = invokeMissingTags.length === 0;
 
   const invoke = async () => {
     setInvokeError(null);
@@ -172,7 +191,10 @@ export function InteractionsPage() {
   const copyInvokeToScheduler = (navigateAfter: boolean) => {
     setSchedulerHint(null);
     if (!canInvoke) {
-      setSchedulerHint(`Complete: ${invokeMissingFields.join(", ")}`);
+      setSchedulerHint({
+        key: "interactions.hint.fillBeforeCopy",
+        params: { list: invokeMissingLabels.join(", ") },
+      });
       return;
     }
     const json = JSON.stringify(buildInvokeBody(), null, 2);
@@ -181,7 +203,7 @@ export function InteractionsPage() {
       navigate("/scheduler");
     } else {
       saveInteractionScheduleDraftOnly(json);
-      setSchedulerHint("Saved for Scheduler. Open the Scheduler tab and click “Import from Interactions”.");
+      setSchedulerHint({ key: "interactions.hint.savedForScheduler" });
     }
   };
 
@@ -190,26 +212,29 @@ export function InteractionsPage() {
     const { ok, data } = await apiJson<unknown>("/api/discord/users/@me/guilds");
     const text = typeof data === "object" ? JSON.stringify(data, null, 2) : String(data);
     if (ok) setGuildsJson(text);
-    else setGuildsJson(`Error: ${text}`);
+    else setGuildsJson(`${t("common.errorPrefix")}${text}`);
   };
 
   return (
     <div className="space-y-8">
       <TokenBanner />
       <div>
-        <h2 className="text-xl font-semibold text-white mb-2">Slash interactions</h2>
+        <h2 className="text-xl font-semibold text-white mb-2">{t("interactions.title")}</h2>
         <p className="text-slate-400 text-sm max-w-prose">
-          Load the guild command index (includes <code className="text-slate-300">version</code>), then invoke{" "}
-          <code className="text-slate-300">POST /interactions</code>. <code className="text-slate-300">session_id</code>{" "}
-          is set by the server.
+          {t("interactions.introBeforeVersion")}{" "}
+          <code className="text-slate-300">{t("interactions.introVersion")}</code>
+          {t("interactions.introMid")}{" "}
+          <code className="text-slate-300">POST /interactions</code>
+          {". "}
+          <code className="text-slate-300">session_id</code> {t("interactions.introSession")}
         </p>
       </div>
 
       <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-4">
-        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Discovery</h3>
+        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">{t("interactions.discovery")}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Guild ID</label>
+            <label className="block text-xs text-slate-500 mb-1">{t("interactions.guildId")}</label>
             <input
               value={guildId}
               onChange={(e) => setGuildId(e.target.value)}
@@ -217,9 +242,7 @@ export function InteractionsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">
-              Channel ID (optional for discovery query; required for invoke below)
-            </label>
+            <label className="block text-xs text-slate-500 mb-1">{t("interactions.channelId")}</label>
             <input
               value={channelId}
               onChange={(e) => setChannelId(e.target.value)}
@@ -233,7 +256,7 @@ export function InteractionsPage() {
           onClick={() => void loadCommands()}
           className="px-4 py-2 rounded-md bg-indigo-600 text-white text-sm font-medium disabled:opacity-40 hover:bg-indigo-500"
         >
-          Load commands
+          {t("interactions.loadCommands")}
         </button>
         {loadError && <p className="text-sm text-red-400 font-mono break-all">{loadError}</p>}
         <div className="pt-2 border-t border-slate-800">
@@ -242,7 +265,7 @@ export function InteractionsPage() {
             onClick={() => void loadGuilds()}
             className="text-xs text-slate-400 hover:text-white underline"
           >
-            Load my guilds (GET /users/@me/guilds)
+            {t("interactions.loadGuilds")}
           </button>
           {guildsJson && (
             <pre className="mt-2 text-xs text-slate-500 max-h-40 overflow-y-auto font-mono">{guildsJson}</pre>
@@ -253,15 +276,20 @@ export function InteractionsPage() {
       {parsed.length > 0 && (
         <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-2">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Parsed commands</h3>
+            <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">
+              {t("interactions.parsedCommands")}
+            </h3>
             <div className="w-full sm:w-80">
               <label className="block text-xs text-slate-500 mb-1">
-                Search ({filteredParsed.length}/{parsed.length})
+                {t("interactions.searchCount", {
+                  current: String(filteredParsed.length),
+                  total: String(parsed.length),
+                })}
               </label>
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="name, command id, version, application id"
+                placeholder={t("interactions.searchPlaceholder")}
                 className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono"
               />
             </div>
@@ -270,10 +298,10 @@ export function InteractionsPage() {
             <table className="w-full text-sm text-left">
               <thead>
                 <tr className="text-slate-500 border-b border-slate-800">
-                  <th className="py-2 pr-2">Name</th>
-                  <th className="py-2 pr-2">Command ID</th>
-                  <th className="py-2 pr-2">Version</th>
-                  <th className="py-2 pr-2">Application</th>
+                  <th className="py-2 pr-2">{t("interactions.colName")}</th>
+                  <th className="py-2 pr-2">{t("interactions.colCommandId")}</th>
+                  <th className="py-2 pr-2">{t("interactions.colVersion")}</th>
+                  <th className="py-2 pr-2">{t("interactions.colApplication")}</th>
                   <th className="py-2" />
                 </tr>
               </thead>
@@ -290,7 +318,7 @@ export function InteractionsPage() {
                         onClick={() => selectCommand(c)}
                         className="text-indigo-400 hover:text-indigo-300 text-xs"
                       >
-                        Use
+                        {t("interactions.use")}
                       </button>
                     </td>
                   </tr>
@@ -298,7 +326,7 @@ export function InteractionsPage() {
                 {filteredParsed.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-4 text-center text-xs text-slate-500">
-                      No commands match this search.
+                      {t("interactions.noSearchResults")}
                     </td>
                   </tr>
                 )}
@@ -310,13 +338,15 @@ export function InteractionsPage() {
 
       {rawJson && (
         <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide mb-2">Raw response</h3>
+          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide mb-2">
+            {t("interactions.rawResponse")}
+          </h3>
           <pre className="text-xs text-slate-400 overflow-x-auto max-h-64 overflow-y-auto">{rawJson}</pre>
         </section>
       )}
 
       <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-4">
-        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Invoke</h3>
+        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">{t("interactions.invoke")}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label className="block text-xs text-slate-500 mb-1">application_id</label>
@@ -351,25 +381,22 @@ export function InteractionsPage() {
             />
           </div>
         </div>
-        <p className="text-xs text-slate-500">
-          Invoke uses the same <strong className="text-slate-400">Guild ID</strong> and{" "}
-          <strong className="text-slate-400">Channel ID</strong> as in Discovery (channel cannot be empty for POST).
-        </p>
+        <p className="text-xs text-slate-500">{t("interactions.invokeHint")}</p>
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-500 uppercase">data.options</span>
+            <span className="text-xs text-slate-500 uppercase">{t("interactions.dataOptions")}</span>
             <button
               type="button"
               onClick={addOptionRow}
               className="text-xs text-indigo-400 hover:text-indigo-300"
             >
-              + Add option
+              {t("interactions.addOption")}
             </button>
           </div>
           {optionRows.map((row, i) => (
             <div key={i} className="flex flex-wrap gap-2 items-end">
               <div className="w-20">
-                <label className="block text-xs text-slate-600 mb-1">type</label>
+                <label className="block text-xs text-slate-600 mb-1">{t("interactions.optType")}</label>
                 <input
                   value={row.type}
                   onChange={(e) =>
@@ -381,7 +408,7 @@ export function InteractionsPage() {
                 />
               </div>
               <div className="flex-1 min-w-[120px]">
-                <label className="block text-xs text-slate-600 mb-1">name</label>
+                <label className="block text-xs text-slate-600 mb-1">{t("interactions.optName")}</label>
                 <input
                   value={row.name}
                   onChange={(e) =>
@@ -394,8 +421,8 @@ export function InteractionsPage() {
               </div>
               <div className="flex-1 min-w-[120px]">
                 <label className="block text-xs text-slate-600 mb-1">
-                  value
-                  {row.required ? " (required)" : ""}
+                  {t("interactions.optValue")}
+                  {row.required ? ` ${t("interactions.optRequired")}` : ""}
                 </label>
                 {row.choices && row.choices.length > 0 ? (
                   <select
@@ -407,7 +434,7 @@ export function InteractionsPage() {
                     }
                     className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-xs font-mono"
                   >
-                    <option value="">-- select --</option>
+                    <option value="">{t("interactions.selectPlaceholder")}</option>
                     {row.choices.map((ch) => (
                       <option key={ch.value} value={ch.value}>
                         {ch.label}
@@ -431,14 +458,14 @@ export function InteractionsPage() {
                 onClick={() => setOptionRows((rows) => rows.filter((_, j) => j !== i))}
                 className="text-xs text-red-400/90 pb-1"
               >
-                Remove
+                {t("interactions.remove")}
               </button>
             </div>
           ))}
         </div>
-        {invokeMissingFields.length > 0 && (
+        {invokeMissingTags.length > 0 && (
           <p className="text-xs text-amber-200/90">
-            Buttons stay disabled until these are set: {invokeMissingFields.join(", ")}
+            {t("interactions.invokeDisabledHint")} {invokeMissingLabels.join(", ")}
           </p>
         )}
         <div className="flex flex-wrap gap-2 items-center">
@@ -448,7 +475,7 @@ export function InteractionsPage() {
             onClick={() => void invoke()}
             className="px-4 py-2 rounded-md bg-emerald-700 text-white text-sm font-medium disabled:opacity-40 hover:bg-emerald-600"
           >
-            POST /interactions
+            {t("interactions.postInteractions")}
           </button>
           <button
             type="button"
@@ -456,7 +483,7 @@ export function InteractionsPage() {
             onClick={() => copyInvokeToScheduler(true)}
             className="px-4 py-2 rounded-md border border-slate-600 text-slate-200 text-sm font-medium disabled:opacity-40 hover:bg-slate-800"
           >
-            Use in Scheduler
+            {t("interactions.useInScheduler")}
           </button>
           <button
             type="button"
@@ -464,10 +491,12 @@ export function InteractionsPage() {
             onClick={() => copyInvokeToScheduler(false)}
             className="px-4 py-2 rounded-md border border-slate-700 text-slate-400 text-sm disabled:opacity-40 hover:bg-slate-800 hover:text-slate-200"
           >
-            Save for Scheduler
+            {t("interactions.saveForScheduler")}
           </button>
         </div>
-        {schedulerHint && <p className="text-xs text-amber-200/90">{schedulerHint}</p>}
+        {schedulerHint && (
+          <p className="text-xs text-amber-200/90">{t(schedulerHint.key, schedulerHint.params)}</p>
+        )}
         {invokeOk && (
           <pre className="text-xs text-emerald-300/90 whitespace-pre-wrap break-all">{invokeOk}</pre>
         )}

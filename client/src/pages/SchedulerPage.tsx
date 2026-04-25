@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { TokenBanner } from "../components/TokenBanner";
 import { apiJson } from "../lib/api";
+import { useI18n } from "../i18n/I18nProvider";
 import {
   consumeInteractionScheduleDraftPending,
   consumeMessageScheduleDraftPending,
@@ -26,6 +27,7 @@ type ScheduleItem = {
 };
 
 export function SchedulerPage() {
+  const { t } = useI18n();
   const [items, setItems] = useState<ScheduleItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export function SchedulerPage() {
     )
   );
 
-  const [importHint, setImportHint] = useState<string | null>(null);
+  const [importHintKey, setImportHintKey] = useState<string | null>(null);
 
   const intervalMs = useMemo(() => {
     const n = Number(intervalValue);
@@ -69,7 +71,9 @@ export function SchedulerPage() {
     setError(null);
     const { ok, data } = await apiJson<{ items: ScheduleItem[] } | { error: string }>("/api/schedules");
     if (!ok || !data || !("items" in data)) {
-      setError(typeof data === "object" && data && "error" in data ? String(data.error) : "Failed to load");
+      setError(
+        typeof data === "object" && data && "error" in data ? String(data.error) : t("scheduler.errLoadFailed")
+      );
       setLoading(false);
       return;
     }
@@ -79,10 +83,10 @@ export function SchedulerPage() {
 
   useEffect(() => {
     void load();
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       void load();
     }, 5000);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -97,7 +101,7 @@ export function SchedulerPage() {
           if (typeof p.channelId === "string") setMessageChannelId(p.channelId);
           if (p.body && typeof p.body.content === "string") setMessageContent(p.body.content);
           setType("message");
-          setImportHint("Loaded message form from Message tab (Use in Scheduler).");
+          setImportHintKey("scheduler.hint.fromMessageNav");
           return;
         } catch {
           /* ignore */
@@ -110,7 +114,7 @@ export function SchedulerPage() {
       if (draft) {
         setInteractionJson(draft);
         setType("interaction");
-        setImportHint("Loaded invoke payload from Interactions (Use in Scheduler).");
+        setImportHintKey("scheduler.hint.fromInteractionsNav");
       }
     }
   }, []);
@@ -118,13 +122,13 @@ export function SchedulerPage() {
   const create = async () => {
     setError(null);
     if (!intervalMs || intervalMs < 60_000) {
-      setError("Interval must be at least 1 minute.");
+      setError(t("scheduler.errInterval"));
       return;
     }
     let payload: Record<string, unknown>;
     if (type === "message") {
       if (!messageChannelId.trim()) {
-        setError("Channel ID is required for message schedule.");
+        setError(t("scheduler.errChannelMessage"));
         return;
       }
       payload = {
@@ -135,7 +139,7 @@ export function SchedulerPage() {
       try {
         payload = { body: JSON.parse(interactionJson) as Record<string, unknown> };
       } catch {
-        setError("Invalid interaction JSON.");
+        setError(t("scheduler.errInvalidInteractionJson"));
         return;
       }
     }
@@ -182,27 +186,23 @@ export function SchedulerPage() {
 
   const importFromInteractions = () => {
     setError(null);
-    setImportHint(null);
+    setImportHintKey(null);
     const draft = readInteractionScheduleDraft();
     if (!draft) {
-      setError(
-        "No draft found. On Interactions, fill the invoke form and click “Save for Scheduler” or “Use in Scheduler”."
-      );
+      setError(t("scheduler.errNoInteractionDraft"));
       return;
     }
     setInteractionJson(draft);
     setType("interaction");
-    setImportHint("Imported interaction JSON from Interactions draft.");
+    setImportHintKey("scheduler.hint.importedInteraction");
   };
 
   const importFromMessage = () => {
     setError(null);
-    setImportHint(null);
+    setImportHintKey(null);
     const raw = readMessageScheduleDraft();
     if (!raw) {
-      setError(
-        "No message draft found. On Message, fill Channel + Content and click “Save for Scheduler” or “Use in Scheduler”."
-      );
+      setError(t("scheduler.errNoMessageDraft"));
       return;
     }
     try {
@@ -210,9 +210,9 @@ export function SchedulerPage() {
       if (typeof p.channelId === "string") setMessageChannelId(p.channelId);
       if (p.body && typeof p.body.content === "string") setMessageContent(p.body.content);
       setType("message");
-      setImportHint("Imported message draft from Message tab.");
+      setImportHintKey("scheduler.hint.importedMessage");
     } catch {
-      setError("Invalid message draft JSON.");
+      setError(t("scheduler.errInvalidMessageJson"));
     }
   };
 
@@ -220,38 +220,35 @@ export function SchedulerPage() {
     <div className="space-y-8">
       <TokenBanner />
       <div>
-        <h2 className="text-xl font-semibold text-white mb-2">Scheduler</h2>
-        <p className="text-slate-400 text-sm max-w-prose">
-          Add recurring interactions or messages and run them every N minutes/hours. Jobs are stored
-          locally on server and can be paused/resumed or deleted.
-        </p>
+        <h2 className="text-xl font-semibold text-white mb-2">{t("scheduler.title")}</h2>
+        <p className="text-slate-400 text-sm max-w-prose">{t("scheduler.intro")}</p>
       </div>
 
       <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-4">
-        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Add schedule</h3>
+        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">{t("scheduler.addSchedule")}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Name</label>
+            <label className="block text-xs text-slate-500 mb-1">{t("scheduler.name")}</label>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="publish-selling loop"
+              placeholder={t("scheduler.namePlaceholder")}
               className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Type</label>
+            <label className="block text-xs text-slate-500 mb-1">{t("scheduler.type")}</label>
             <select
               value={type}
               onChange={(e) => setType(e.target.value as ScheduleType)}
               className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
             >
-              <option value="interaction">Interaction</option>
-              <option value="message">Message</option>
+              <option value="interaction">{t("scheduler.typeInteraction")}</option>
+              <option value="message">{t("scheduler.typeMessage")}</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Every</label>
+            <label className="block text-xs text-slate-500 mb-1">{t("scheduler.every")}</label>
             <input
               type="number"
               min={1}
@@ -261,34 +258,34 @@ export function SchedulerPage() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Unit</label>
+            <label className="block text-xs text-slate-500 mb-1">{t("scheduler.unit")}</label>
             <select
               value={intervalUnit}
               onChange={(e) => setIntervalUnit(e.target.value as "minutes" | "hours")}
               className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-sm"
             >
-              <option value="minutes">Minutes</option>
-              <option value="hours">Hours</option>
+              <option value="minutes">{t("scheduler.unitMinutes")}</option>
+              <option value="hours">{t("scheduler.unitHours")}</option>
             </select>
           </div>
         </div>
 
-        {importHint && <p className="text-xs text-emerald-400/90 mb-2">{importHint}</p>}
+        {importHintKey && <p className="text-xs text-emerald-400/90 mb-2">{t(importHintKey)}</p>}
 
         {type === "message" ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-slate-500">Message payload</span>
+              <span className="text-xs text-slate-500">{t("scheduler.messagePayload")}</span>
               <button
                 type="button"
                 onClick={importFromMessage}
                 className="text-xs text-indigo-400 hover:text-indigo-300 underline"
               >
-                Import from Message
+                {t("scheduler.importFromMessage")}
               </button>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Channel ID</label>
+              <label className="block text-xs text-slate-500 mb-1">{t("scheduler.channelId")}</label>
               <input
                 value={messageChannelId}
                 onChange={(e) => setMessageChannelId(e.target.value)}
@@ -296,7 +293,7 @@ export function SchedulerPage() {
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Message content</label>
+              <label className="block text-xs text-slate-500 mb-1">{t("scheduler.messageContent")}</label>
               <textarea
                 value={messageContent}
                 onChange={(e) => setMessageContent(e.target.value)}
@@ -308,13 +305,13 @@ export function SchedulerPage() {
         ) : (
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-              <label className="block text-xs text-slate-500">Interaction JSON body</label>
+              <label className="block text-xs text-slate-500">{t("scheduler.interactionJson")}</label>
               <button
                 type="button"
                 onClick={importFromInteractions}
                 className="text-xs text-indigo-400 hover:text-indigo-300 underline"
               >
-                Import from Interactions
+                {t("scheduler.importFromInteractions")}
               </button>
             </div>
             <textarea
@@ -331,25 +328,25 @@ export function SchedulerPage() {
           onClick={() => void create()}
           className="px-4 py-2 rounded-md bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-500"
         >
-          Add schedule
+          {t("scheduler.addScheduleBtn")}
         </button>
         {error && <pre className="text-xs text-red-400 whitespace-pre-wrap">{error}</pre>}
       </section>
 
       <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Jobs</h3>
+          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">{t("scheduler.jobs")}</h3>
           <button
             type="button"
             onClick={() => void load()}
             className="text-xs text-slate-400 hover:text-white underline"
           >
-            Refresh
+            {t("scheduler.refresh")}
           </button>
         </div>
-        {loading && <p className="text-sm text-slate-500">Loading…</p>}
+        {loading && <p className="text-sm text-slate-500">{t("scheduler.loading")}</p>}
         {!loading && items.length === 0 && (
-          <p className="text-sm text-slate-500">No schedules yet.</p>
+          <p className="text-sm text-slate-500">{t("scheduler.noJobs")}</p>
         )}
         <div className="space-y-2">
           {items.map((item) => (
@@ -358,7 +355,13 @@ export function SchedulerPage() {
                 <div>
                   <p className="text-sm font-medium text-white">{item.name}</p>
                   <p className="text-xs text-slate-500 font-mono">
-                    {item.type} • every {Math.max(1, Math.round(item.intervalMs / 60000))} min
+                    {t("scheduler.jobMeta", {
+                      type:
+                        item.type === "interaction"
+                          ? t("scheduler.typeInteraction")
+                          : t("scheduler.typeMessage"),
+                      minutes: String(Math.max(1, Math.round(item.intervalMs / 60000))),
+                    })}
                   </p>
                 </div>
                 <span
@@ -368,16 +371,22 @@ export function SchedulerPage() {
                       : "bg-slate-800 text-slate-400"
                   }`}
                 >
-                  {item.enabled ? "running" : "paused"}
+                  {item.enabled ? t("scheduler.statusRunning") : t("scheduler.statusPaused")}
                 </span>
               </div>
               <div className="text-xs text-slate-500 grid gap-1">
-                <div>next: {item.nextRunAt ?? "—"}</div>
-                <div>last: {item.lastRunAt ?? "—"}</div>
-                <div>last status: {item.lastStatus ?? "—"}</div>
+                <div>
+                  {t("scheduler.next")} {item.nextRunAt ?? t("common.emDash")}
+                </div>
+                <div>
+                  {t("scheduler.last")} {item.lastRunAt ?? t("common.emDash")}
+                </div>
+                <div>
+                  {t("scheduler.lastStatus")} {item.lastStatus ?? t("common.emDash")}
+                </div>
                 {item.lastError && (
                   <div className="text-red-400 whitespace-pre-wrap break-all">
-                    error: {item.lastError}
+                    {t("scheduler.errorLabel")} {item.lastError}
                   </div>
                 )}
               </div>
@@ -387,14 +396,14 @@ export function SchedulerPage() {
                   onClick={() => void toggle(item)}
                   className="px-3 py-1.5 rounded-md border border-slate-700 text-xs text-slate-200 hover:bg-slate-800"
                 >
-                  {item.enabled ? "Pause" : "Resume"}
+                  {item.enabled ? t("scheduler.pause") : t("scheduler.resume")}
                 </button>
                 <button
                   type="button"
                   onClick={() => void remove(item)}
                   className="px-3 py-1.5 rounded-md border border-red-900 text-xs text-red-300 hover:bg-red-950/40"
                 >
-                  Delete
+                  {t("scheduler.delete")}
                 </button>
               </div>
             </div>
