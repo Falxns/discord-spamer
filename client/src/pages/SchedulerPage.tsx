@@ -59,6 +59,7 @@ export function SchedulerPage() {
   );
 
   const [importHintKey, setImportHintKey] = useState<string | null>(null);
+  const [addScheduleOpen, setAddScheduleOpen] = useState(false);
 
   const intervalMs = useMemo(() => {
     const n = Number(intervalValue);
@@ -102,6 +103,7 @@ export function SchedulerPage() {
           if (p.body && typeof p.body.content === "string") setMessageContent(p.body.content);
           setType("message");
           setImportHintKey("scheduler.hint.fromMessageNav");
+          setAddScheduleOpen(true);
           return;
         } catch {
           /* ignore */
@@ -115,6 +117,7 @@ export function SchedulerPage() {
         setInteractionJson(draft);
         setType("interaction");
         setImportHintKey("scheduler.hint.fromInteractionsNav");
+        setAddScheduleOpen(true);
       }
     }
   }, []);
@@ -160,6 +163,7 @@ export function SchedulerPage() {
       return;
     }
     setName("");
+    setAddScheduleOpen(false);
     await load();
   };
 
@@ -224,8 +228,29 @@ export function SchedulerPage() {
         <p className="text-slate-400 text-sm max-w-prose">{t("scheduler.intro")}</p>
       </div>
 
-      <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-4">
-        <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">{t("scheduler.addSchedule")}</h3>
+      <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+        <button
+          type="button"
+          onClick={() => setAddScheduleOpen((o) => !o)}
+          className="w-full flex items-center justify-between gap-3 text-left rounded-md -m-1 p-1 hover:bg-slate-800/60 transition"
+          aria-expanded={addScheduleOpen}
+        >
+          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">{t("scheduler.addSchedule")}</h3>
+          <svg
+            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${addScheduleOpen ? "rotate-90" : ""}`}
+            viewBox="0 0 20 20"
+            fill="currentColor"
+            aria-hidden
+          >
+            <path
+              fillRule="evenodd"
+              d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z"
+              clipRule="evenodd"
+            />
+          </svg>
+        </button>
+        {addScheduleOpen && (
+          <div className="mt-4 space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label className="block text-xs text-slate-500 mb-1">{t("scheduler.name")}</label>
@@ -331,6 +356,8 @@ export function SchedulerPage() {
           {t("scheduler.addScheduleBtn")}
         </button>
         {error && <pre className="text-xs text-red-400 whitespace-pre-wrap">{error}</pre>}
+          </div>
+        )}
       </section>
 
       <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-3">

@@ -1,4 +1,4 @@
-import { Link, Outlet } from "react-router-dom";
+import { NavLink, Outlet } from "react-router-dom";
 import { useI18n } from "../i18n/I18nProvider";
 import { LanguageSwitch } from "./LanguageSwitch";
 
@@ -6,9 +6,9 @@ export function Layout() {
   const { t } = useI18n();
   const nav = [
     { to: "/", labelKey: "nav.interactions" as const },
+    { to: "/message", labelKey: "nav.message" as const },
     { to: "/scheduler", labelKey: "nav.scheduler" as const },
     { to: "/settings", labelKey: "nav.settings" as const },
-    { to: "/message", labelKey: "nav.message" as const },
     { to: "/raw", labelKey: "nav.raw" as const },
   ];
 
@@ -20,13 +20,21 @@ export function Layout() {
             <h1 className="text-lg font-semibold text-white tracking-tight">{t("layout.title")}</h1>
             <nav className="flex flex-wrap gap-2">
               {nav.map(({ to, labelKey }) => (
-                <Link
+                <NavLink
                   key={to}
                   to={to}
-                  className="px-3 py-1.5 rounded-md text-sm text-slate-300 hover:bg-slate-800 hover:text-white transition"
+                  end={to === "/"}
+                  className={({ isActive }) =>
+                    [
+                      "px-3 py-1.5 rounded-md text-sm transition",
+                      isActive
+                        ? "bg-indigo-600/25 text-white ring-1 ring-indigo-500/35"
+                        : "text-slate-300 hover:bg-slate-800 hover:text-white",
+                    ].join(" ")
+                  }
                 >
                   {t(labelKey)}
-                </Link>
+                </NavLink>
               ))}
             </nav>
           </div>

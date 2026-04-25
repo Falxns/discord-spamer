@@ -1,7 +1,7 @@
 export const ru: Record<string, string> = {
   "common.emDash": "—",
   "common.errorPrefix": "Ошибка: ",
-  "layout.title": "Панель управления Discord",
+  "layout.title": "Discord Spamer",
   "nav.interactions": "Взаимодействия",
   "nav.scheduler": "Планировщик",
   "nav.settings": "Настройки",
