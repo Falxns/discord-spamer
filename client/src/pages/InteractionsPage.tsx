@@ -5,13 +5,21 @@ import { apiJson } from "../lib/api";
 import { parseCommandIndex } from "../lib/parseCommandIndex";
 import type { InteractionInvokeBody, ParsedSlashCommand, SlashOptionPayload } from "../types/discord";
 
-type OptionRow = { type: string; name: string; value: string };
+type OptionChoice = { label: string; value: string };
+type OptionRow = {
+  type: string;
+  name: string;
+  value: string;
+  choices?: OptionChoice[];
+  required?: boolean;
+};
 
 export function InteractionsPage() {
   const [guildId, setGuildId] = useState("");
   const [channelId, setChannelId] = useState("");
   const [rawJson, setRawJson] = useState("");
   const [parsed, setParsed] = useState<ParsedSlashCommand[]>([]);
+  const [search, setSearch] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [invokeError, setInvokeError] = useState<string | null>(null);
   const [invokeOk, setInvokeOk] = useState<string | null>(null);
@@ -23,6 +31,16 @@ export function InteractionsPage() {
   const [optionRows, setOptionRows] = useState<OptionRow[]>([]);
 
   const canLoad = guildId.trim().length > 0;
+  const searchTerm = search.trim().toLowerCase();
+  const filteredParsed = parsed.filter((c) => {
+    if (!searchTerm) return true;
+    return (
+      c.name.toLowerCase().includes(searchTerm) ||
+      c.id.toLowerCase().includes(searchTerm) ||
+      c.version.toLowerCase().includes(searchTerm) ||
+      c.application_id.toLowerCase().includes(searchTerm)
+    );
+  });
 
   const loadCommands = async () => {
     setLoadError(null);
@@ -54,8 +72,18 @@ export function InteractionsPage() {
           .filter((o): o is Record<string, unknown> => o !== null && typeof o === "object")
           .map((o) => ({
             type: String(o.type ?? "3"),
-            name: String(o.name ?? ""),
+            name: String(o.name_default ?? o.name ?? ""),
             value: "",
+            required: Boolean(o.required),
+            choices: Array.isArray(o.choices)
+              ? o.choices
+                  .filter((ch): ch is Record<string, unknown> => ch !== null && typeof ch === "object")
+                  .map((ch) => ({
+                    label: String(ch.name_default ?? ch.name ?? ch.value ?? ""),
+                    value: String(ch.value ?? ""),
+                  }))
+                  .filter((ch) => ch.value.length > 0)
+              : undefined,
           }))
       );
     } else {
@@ -189,8 +217,21 @@ export function InteractionsPage() {
 
       {parsed.length > 0 && (
         <section className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 space-y-2">
-          <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Parsed commands</h3>
-          <div className="overflow-x-auto">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h3 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Parsed commands</h3>
+            <div className="w-full sm:w-80">
+              <label className="block text-xs text-slate-500 mb-1">
+                Search ({filteredParsed.length}/{parsed.length})
+              </label>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="name, command id, version, application id"
+                className="w-full rounded-md bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono"
+              />
+            </div>
+          </div>
+          <div className="overflow-auto max-h-[26rem]">
             <table className="w-full text-sm text-left">
               <thead>
                 <tr className="text-slate-500 border-b border-slate-800">
@@ -202,7 +243,7 @@ export function InteractionsPage() {
                 </tr>
               </thead>
               <tbody>
-                {parsed.map((c) => (
+                {filteredParsed.map((c) => (
                   <tr key={`${c.application_id}-${c.id}`} className="border-b border-slate-800/80">
                     <td className="py-2 pr-2 font-medium text-white">{c.name}</td>
                     <td className="py-2 pr-2 font-mono text-xs text-slate-400">{c.id}</td>
@@ -219,6 +260,13 @@ export function InteractionsPage() {
                     </td>
                   </tr>
                 ))}
+                {filteredParsed.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-4 text-center text-xs text-slate-500">
+                      No commands match this search.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -309,16 +357,38 @@ export function InteractionsPage() {
                 />
               </div>
               <div className="flex-1 min-w-[120px]">
-                <label className="block text-xs text-slate-600 mb-1">value</label>
-                <input
-                  value={row.value}
-                  onChange={(e) =>
-                    setOptionRows((rows) =>
-                      rows.map((r, j) => (j === i ? { ...r, value: e.target.value } : r))
-                    )
-                  }
-                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-xs font-mono"
-                />
+                <label className="block text-xs text-slate-600 mb-1">
+                  value
+                  {row.required ? " (required)" : ""}
+                </label>
+                {row.choices && row.choices.length > 0 ? (
+                  <select
+                    value={row.value}
+                    onChange={(e) =>
+                      setOptionRows((rows) =>
+                        rows.map((r, j) => (j === i ? { ...r, value: e.target.value } : r))
+                      )
+                    }
+                    className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-xs font-mono"
+                  >
+                    <option value="">-- select --</option>
+                    {row.choices.map((ch) => (
+                      <option key={ch.value} value={ch.value}>
+                        {ch.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={row.value}
+                    onChange={(e) =>
+                      setOptionRows((rows) =>
+                        rows.map((r, j) => (j === i ? { ...r, value: e.target.value } : r))
+                      )
+                    }
+                    className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-xs font-mono"
+                  />
+                )}
               </div>
               <button
                 type="button"
